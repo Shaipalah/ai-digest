@@ -1,0 +1,35 @@
+{
+  "github": {
+    "repos": [
+      "SillyTavern/SillyTavern",
+      "LykosAI/StabilityMatrix",
+      "Panchovix/stable-diffusion-webui-reForge"
+    ],
+    "max_release_body_chars": 6000
+  },
+  "reddit": {
+    "user_agent": "python:ai-digest-bot:v1.0",
+    "request_delay_seconds": 2.0,
+    "max_post_chars": 1500,
+    "top_comments_limit": 3,
+    "max_comment_chars": 600,
+    "min_comments_to_fetch": 2,
+    "subreddits": [
+      {
+        "name": "SillyTavernAI",
+        "limit": 15,
+        "time_filter": "week"
+      },
+      {
+        "name": "LocalLLaMA",
+        "limit": 10,
+        "time_filter": "week"
+      }
+    ]
+  },
+  "rss_feeds": [],
+  "max_rss_items": 10,
+  "telegram": {
+    "max_message_length": 4096
+  }
+}

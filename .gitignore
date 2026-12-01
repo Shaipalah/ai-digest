@@ -1,0 +1,9 @@
+# Environment & Python artifacts
+.env
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Generated digest reports (keep .gitkeep)
+reports/*.md
