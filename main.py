@@ -25,6 +25,9 @@ RETRY_DELAYS = (5, 15, 30)
 TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
 DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (compatible; AIDigestBot/1.0; +https://github.com/Shaipalah/ai-digest)"
+)
 GEMINI_API_URL_TEMPLATE = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 )
@@ -33,6 +36,15 @@ REDDIT_TOP_URL_TEMPLATE = "https://www.reddit.com/r/{subreddit}/top.json"
 REDDIT_COMMENTS_URL_TEMPLATE = (
     "https://www.reddit.com/r/{subreddit}/comments/{post_id}.json"
 )
+ARCTIC_SHIFT_POSTS_URL = "https://arctic-shift.photon-reddit.com/api/posts/search"
+ARCTIC_SHIFT_COMMENTS_URL = "https://arctic-shift.photon-reddit.com/api/comments/search"
+TIME_FILTER_SECONDS = {
+    "hour": 3600,
+    "day": 86400,
+    "week": 7 * 86400,
+    "month": 30 * 86400,
+    "year": 365 * 86400,
+}
 TELEGRAM_SEND_URL_TEMPLATE = "https://api.telegram.org/bot{token}/sendMessage"
 
 REQUEST_TIMEOUT = (10, 30)
@@ -79,9 +91,11 @@ def request_with_retries(
     sleep_fn: Callable[[float], None] | None = None,
     before_attempt: Callable[[], None] | None = None,
     after_attempt: Callable[[], None] | None = None,
+    retry_statuses: set[int] | None = None,
 ) -> requests.Response:
     """Execute an HTTP request with retries on timeouts, connection errors, and transient HTTP codes."""
     sleep = sleep_fn or time.sleep
+    retriable_codes = TRANSIENT_STATUS_CODES if retry_statuses is None else retry_statuses
     max_retries = len(retry_delays)
     for attempt in range(max_retries + 1):
         if before_attempt is not None:
@@ -108,7 +122,7 @@ def request_with_retries(
         if after_attempt is not None:
             after_attempt()
 
-        if response.status_code in TRANSIENT_STATUS_CODES and attempt < max_retries:
+        if response.status_code in retriable_codes and attempt < max_retries:
             delay = retry_delays[attempt]
             logger.warning(
                 "HTTP %d from %s; retry %d/%d in %.1fs",
@@ -130,10 +144,16 @@ def request_with_retries(
 class RateLimitedSession:
     """HTTP session wrapper enforcing a minimum interval and retries between requests."""
 
-    def __init__(self, headers: dict[str, str], min_delay: float = 0.0) -> None:
+    def __init__(
+        self,
+        headers: dict[str, str],
+        min_delay: float = 0.0,
+        retry_statuses: set[int] | None = None,
+    ) -> None:
         self.session = requests.Session()
         self.session.headers.update(headers)
         self.min_delay = max(0.0, float(min_delay))
+        self.retry_statuses = retry_statuses
         self._last_request_ts: float | None = None
 
     def get_response(
@@ -152,6 +172,7 @@ class RateLimitedSession:
             label=url,
             before_attempt=self._wait_if_needed,
             after_attempt=_mark_ts,
+            retry_statuses=self.retry_statuses,
         )
         response.raise_for_status()
         return response
@@ -229,14 +250,71 @@ def fetch_github_releases(
     return releases
 
 
+def _filter_reddit_comments(
+    raw_comments: list[dict[str, Any]],
+    limit: int,
+    max_comment_chars: int,
+    parent_fullname: str | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize, filter, and truncate top-level Reddit comments."""
+    comments: list[dict[str, Any]] = []
+    for cdata in raw_comments:
+        if parent_fullname and cdata.get("parent_id") != parent_fullname:
+            continue
+        author = cdata.get("author") or ""
+        body = (cdata.get("body") or "").strip()
+        if (
+            cdata.get("stickied")
+            or author in ("[deleted]", "AutoModerator")
+            or body in ("", "[deleted]", "[removed]")
+        ):
+            continue
+        comments.append(
+            {
+                "author": author,
+                "score": int(cdata.get("score") or 0),
+                "body": truncate_text(body, max_comment_chars),
+            }
+        )
+        if len(comments) >= limit:
+            break
+    return comments
+
+
 def fetch_top_comments(
     client: RateLimitedSession,
     subreddit: str,
     post_id: str,
     limit: int,
     max_comment_chars: int,
+    provider: str = "arctic_shift",
 ) -> list[dict[str, Any]]:
     """Fetch up to `limit` top-level Reddit comments for a post."""
+    if provider == "arctic_shift":
+        try:
+            payload = client.get_json(
+                ARCTIC_SHIFT_COMMENTS_URL,
+                params={"link_id": post_id, "limit": 30, "sort": "desc"},
+            )
+        except requests.RequestException as exc:
+            logger.warning(
+                "Failed to fetch Arctic Shift comments for r/%s post %s: %s",
+                subreddit,
+                post_id,
+                exc,
+            )
+            return []
+        raw_comments = payload.get("data") or []
+        if not isinstance(raw_comments, list):
+            return []
+        raw_comments.sort(key=lambda c: int(c.get("score") or 0), reverse=True)
+        return _filter_reddit_comments(
+            raw_comments,
+            limit=limit,
+            max_comment_chars=max_comment_chars,
+            parent_fullname=f"t3_{post_id}",
+        )
+
     url = REDDIT_COMMENTS_URL_TEMPLATE.format(subreddit=subreddit, post_id=post_id)
     params = {"sort": "top", "depth": 1, "limit": max(limit * 3, 10), "raw_json": 1}
     try:
@@ -251,31 +329,14 @@ def fetch_top_comments(
         return []
 
     children = payload[1].get("data", {}).get("children", [])
-    comments: list[dict[str, Any]] = []
-    for item in children:
-        if item.get("kind") != "t1":
-            continue
-        cdata = item.get("data", {})
-        author = cdata.get("author") or ""
-        body = (cdata.get("body") or "").strip()
-        if (
-            cdata.get("stickied")
-            or author in ("[deleted]", "AutoModerator")
-            or body in ("", "[deleted]", "[removed]")
-        ):
-            continue
-
-        comments.append(
-            {
-                "author": author,
-                "score": cdata.get("score", 0),
-                "body": truncate_text(body, max_comment_chars),
-            }
-        )
-        if len(comments) >= limit:
-            break
-
-    return comments
+    raw_comments = [
+        item.get("data", {}) for item in children if item.get("kind") == "t1"
+    ]
+    return _filter_reddit_comments(
+        raw_comments,
+        limit=limit,
+        max_comment_chars=max_comment_chars,
+    )
 
 
 def should_fetch_comments(
@@ -293,44 +354,150 @@ def should_fetch_comments(
     return num_comments >= min_comments_to_fetch or len(selftext) < 300
 
 
+def _fetch_arctic_shift_subreddit(
+    client: RateLimitedSession,
+    subreddit: str,
+    limit: int,
+    time_filter: str,
+    max_pages: int = 3,
+) -> list[dict[str, Any]]:
+    """Fetch recent posts for a subreddit from Arctic Shift and return top `limit` by score."""
+    window_sec = TIME_FILTER_SECONDS.get(time_filter, 7 * 86400)
+    after_ts = int(time.time()) - window_sec
+    before_ts: int | None = None
+    seen_ids: set[str] = set()
+    all_posts: list[dict[str, Any]] = []
+
+    for page_idx in range(max_pages):
+        params: dict[str, Any] = {
+            "subreddit": subreddit,
+            "after": after_ts,
+            "limit": 100,
+            "sort": "desc",
+        }
+        if before_ts is not None:
+            params["before"] = before_ts
+
+        try:
+            response = client.get_response(ARCTIC_SHIFT_POSTS_URL, params=params)
+        except requests.RequestException as exc:
+            if page_idx > 0 and all_posts:
+                logger.warning(
+                    "Arctic Shift pagination stopped on page %d for r/%s (%s); keeping %d post(s)",
+                    page_idx + 1,
+                    subreddit,
+                    exc,
+                    len(all_posts),
+                )
+                break
+            raise
+        payload = response.json()
+        batch = payload.get("data") or []
+        if not isinstance(batch, list) or not batch:
+            break
+
+        min_ts: int | None = None
+        for pdata in batch:
+            pid = str(pdata.get("id") or "")
+            created_utc = int(pdata.get("created_utc") or 0)
+            if created_utc and (min_ts is None or created_utc < min_ts):
+                min_ts = created_utc
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            if pdata.get("removed_by_category"):
+                continue
+            all_posts.append(pdata)
+
+        if len(batch) < 100 or min_ts is None or min_ts <= after_ts:
+            break
+        next_before = min_ts - 1
+        if before_ts is not None and next_before >= before_ts:
+            break
+        before_ts = next_before
+
+    all_posts.sort(
+        key=lambda p: (int(p.get("score") or 0), int(p.get("num_comments") or 0)),
+        reverse=True,
+    )
+    selected = all_posts[:limit]
+    logger.info(
+        "Fetched %d post(s) from Arctic Shift for r/%s (HTTP 200, selected top %d)",
+        len(all_posts),
+        subreddit,
+        len(selected),
+    )
+    return selected
+
+
 def fetch_reddit_posts(
     reddit_cfg: dict[str, Any],
     seen_ids_by_sub: dict[str, set[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch top weekly Reddit posts and relevant top-level comments."""
-    user_agent = reddit_cfg.get("user_agent") or "python:ai-digest-bot:v1.0"
+    subreddits = reddit_cfg.get("subreddits") or []
+    if not subreddits:
+        return []
+
+    provider = (reddit_cfg.get("provider") or "arctic_shift").strip().lower()
+    user_agent = reddit_cfg.get("user_agent") or DEFAULT_USER_AGENT
     delay = float(reddit_cfg.get("request_delay_seconds", 2.0))
     max_post_chars = int(reddit_cfg.get("max_post_chars", 1500))
     top_comments_limit = int(reddit_cfg.get("top_comments_limit", 3))
     max_comment_chars = int(reddit_cfg.get("max_comment_chars", 600))
     min_comments = int(reddit_cfg.get("min_comments_to_fetch", 2))
 
-    client = RateLimitedSession(headers={"User-Agent": user_agent}, min_delay=delay)
+    retry_statuses = (
+        TRANSIENT_STATUS_CODES | {422} if provider == "arctic_shift" else None
+    )
+    client = RateLimitedSession(
+        headers={"User-Agent": user_agent},
+        min_delay=delay,
+        retry_statuses=retry_statuses,
+    )
     collected: list[dict[str, Any]] = []
 
-    for sub_cfg in reddit_cfg.get("subreddits", []):
+    for sub_cfg in subreddits:
         subreddit = sub_cfg["name"]
         limit = int(sub_cfg.get("limit", 10))
         time_filter = sub_cfg.get("time_filter", "week")
         seen_sub_ids = (seen_ids_by_sub or {}).get(subreddit, set())
 
-        url = REDDIT_TOP_URL_TEMPLATE.format(subreddit=subreddit)
-        params = {"t": time_filter, "limit": limit, "raw_json": 1}
-        logger.info(
-            "Fetching top %d posts (t=%s) from r/%s", limit, time_filter, subreddit
-        )
-
-        try:
-            listing = client.get_json(url, params=params)
-        except requests.RequestException as exc:
-            logger.warning("Failed to fetch r/%s: %s", subreddit, exc)
-            continue
-
-        children = listing.get("data", {}).get("children", [])
-        for item in children:
-            if item.get("kind") != "t3":
+        raw_posts: list[dict[str, Any]] = []
+        if provider == "arctic_shift":
+            logger.info(
+                "Fetching top %d posts (t=%s) from r/%s via Arctic Shift",
+                limit,
+                time_filter,
+                subreddit,
+            )
+            try:
+                raw_posts = _fetch_arctic_shift_subreddit(
+                    client=client,
+                    subreddit=subreddit,
+                    limit=limit,
+                    time_filter=time_filter,
+                )
+            except requests.RequestException as exc:
+                logger.warning("Failed to fetch r/%s via Arctic Shift: %s", subreddit, exc)
                 continue
-            pdata = item.get("data", {})
+        else:
+            url = REDDIT_TOP_URL_TEMPLATE.format(subreddit=subreddit)
+            params = {"t": time_filter, "limit": limit, "raw_json": 1}
+            logger.info(
+                "Fetching top %d posts (t=%s) from r/%s", limit, time_filter, subreddit
+            )
+            try:
+                listing = client.get_json(url, params=params)
+            except requests.RequestException as exc:
+                logger.warning("Failed to fetch r/%s: %s", subreddit, exc)
+                continue
+            children = listing.get("data", {}).get("children", [])
+            raw_posts = [
+                item.get("data", {}) for item in children if item.get("kind") == "t3"
+            ]
+
+        for pdata in raw_posts:
             post_id = str(pdata.get("id") or "")
             permalink = pdata.get("permalink") or ""
             thread_url = (
@@ -352,6 +519,7 @@ def fetch_reddit_posts(
                     post_id=post_id,
                     limit=top_comments_limit,
                     max_comment_chars=max_comment_chars,
+                    provider=provider,
                 )
 
             collected.append(
@@ -474,7 +642,7 @@ def parse_feed_xml(
 
         for entry in rss_nodes:
             title = strip_html(_find_child_text(entry, "title"))
-            link = _find_child_text(entry, "link")
+            link = _find_child_text(entry, "link") or _extract_atom_link(entry)
             guid = _find_child_text(entry, "guid") or link or title
             published = _find_child_text(entry, "pubdate", "date", "published")
             summary = truncate_text(
@@ -505,6 +673,7 @@ def fetch_rss_feeds(
     user_agent: str,
     max_items: int = 10,
     max_summary_chars: int = 1500,
+    request_delay: float = 2.0,
 ) -> list[dict[str, Any]]:
     """Fetch and parse configured RSS/Atom feeds."""
     if not rss_feeds or max_items <= 0:
@@ -515,7 +684,7 @@ def fetch_rss_feeds(
             "User-Agent": user_agent,
             "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
         },
-        min_delay=0.5,
+        min_delay=max(0.5, float(request_delay)),
     )
     collected: list[dict[str, Any]] = []
 
@@ -527,13 +696,19 @@ def fetch_rss_feeds(
 
         logger.info("Fetching RSS/Atom feed '%s' (%s)", feed_name, feed_url)
         try:
-            raw_xml = client.get_bytes(feed_url)
+            response = client.get_response(feed_url)
             parsed = parse_feed_xml(
-                xml_bytes=raw_xml,
+                xml_bytes=response.content,
                 feed_name=feed_name,
                 feed_url=feed_url,
                 max_items=max_items,
                 max_summary_chars=max_summary_chars,
+            )
+            logger.info(
+                "Fetched RSS/Atom feed '%s' (HTTP %d, %d item(s))",
+                feed_name,
+                response.status_code,
+                len(parsed),
             )
             collected.extend(parsed)
         except (requests.RequestException, ET.ParseError) as exc:
@@ -702,7 +877,9 @@ def build_gemini_prompts(
         "для отслеживаемых модулей не найдено.\n\n"
         "## 2. Релизы софта\n"
         "- Краткая выжимка по свежим версиям SillyTavern, Stability Matrix, reForge и релизам из RSS-лент (тег/версия, "
-        "дата релиза, ключевые улучшения/фиксы).\n\n"
+        "дата релиза, ключевые улучшения/фиксы).\n"
+        "- Записи из ленты `reForge Commits` объединяй в 1–2 пункта по сути только при наличии значимых изменений "
+        "(новые фичи, исправления багов, обновление зависимостей), игнорируя мелкие технические коммиты.\n\n"
         "## 3. Находки из сообщества\n"
         "- Новые расширения и скрипты для SillyTavern, рабочие пресеты, приёмы под Illustrious XL / LoRA, "
         "статьи/заметки из RSS-лент, а также оптимизации и рабочие фиксы для локальных LLM (включая решения из топовых комментариев).\n\n"
@@ -1064,7 +1241,11 @@ def main() -> int:
             sub: set(ids) for sub, ids in state.get("reddit", {}).items()
         }
 
-        user_agent = reddit_cfg.get("user_agent") or "python:ai-digest-bot:v1.0"
+        user_agent = (
+            config.get("user_agent")
+            or reddit_cfg.get("user_agent")
+            or DEFAULT_USER_AGENT
+        )
         releases = fetch_github_releases(
             repos=github_cfg.get("repos", []),
             user_agent=user_agent,
@@ -1076,6 +1257,7 @@ def main() -> int:
             user_agent=user_agent,
             max_items=max_rss_items,
             max_summary_chars=max_rss_item_chars,
+            request_delay=float(reddit_cfg.get("request_delay_seconds", 2.0)),
         )
 
         new_releases, new_posts, new_rss = filter_new_items(

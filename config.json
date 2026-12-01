@@ -2,13 +2,13 @@
   "github": {
     "repos": [
       "SillyTavern/SillyTavern",
-      "LykosAI/StabilityMatrix",
-      "Panchovix/stable-diffusion-webui-reForge"
+      "LykosAI/StabilityMatrix"
     ],
     "max_release_body_chars": 6000
   },
   "reddit": {
-    "user_agent": "python:ai-digest-bot:v1.0",
+    "provider": "arctic_shift",
+    "user_agent": "Mozilla/5.0 (compatible; AIDigestBot/1.0; +https://github.com/Shaipalah/ai-digest)",
     "request_delay_seconds": 2.0,
     "max_post_chars": 1500,
     "top_comments_limit": 3,
@@ -27,7 +27,12 @@
       }
     ]
   },
-  "rss_feeds": [],
+  "rss_feeds": [
+    {
+      "name": "reForge Commits",
+      "url": "https://github.com/Panchovix/stable-diffusion-webui-reForge/commits/main.atom"
+    }
+  ],
   "max_rss_items": 10,
   "telegram": {
     "max_message_length": 4096
