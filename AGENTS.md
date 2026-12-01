@@ -1,18 +1,14 @@
 # AGENTS.md — ai-digest
 
-- **Назначение:** еженедельный дайджест релизов и находок по SillyTavern, локальной генерации изображений (Stability Matrix, reForge, Illustrious XL / LoRA) и локальным LLM с суммаризацией через Gemini REST API.
-- **Стек:** Python 3.12, только `requests` и `python-dotenv` (без браузера и тяжёлых SDK).
-- **Точка входа:** `main.py` — сбор GitHub/Reddit/RSS → фильтр по `state.json` → запрос в Gemini (ретраи 5/15/30 с) → `reports/YYYY-MM-DD.md` → Telegram (или алерт при сбое) → обновление `state.json`.
-- **Конфигурация:** `config.json` (GitHub, сабреддиты, `rss_feeds`, `max_rss_items: 10`), `.env` (`GEMINI_API_KEY`, `GEMINI_MODEL`, `TG_BOT_TOKEN`, `TG_CHAT_ID`), `state.json` (до `200` ID на источник).
-- **Модель по умолчанию:** `gemini-4-hydrogen` через `generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent`.
-- **Источники GitHub:** `SillyTavern/SillyTavern`, `LykosAI/StabilityMatrix` (`/releases/latest`) и `reForge Commits` (`commits/main.atom` в `rss_feeds`).
-- **Источники Reddit:** `r/SillyTavernAI` (top 15/нед.) и `r/LocalLLaMA` (top 10/нед.) через Arctic Shift API (`provider: arctic_shift`).
-- **Ограничения парсинга:** описательный `User-Agent`, пауза `2` сек и ретраи `422` для Arctic Shift, обрезка постов до `1500` символов, до `3` топовых комментариев верхнего уровня.
-- **Приоритет анализа:** отдельно отслеживать breaking changes в SillyTavern для расширения `stable-diffusion` (Image Generation), `QuickReplies` и синтаксиса `STscript`.
-- **Telegram и отчёты:** разбивка сообщений по абзацам до `4096` символов с fallback на plain text при ошибках разметки; `reports/*.md` исключены в `.gitignore`.
-- **Автоматизация:** `.github/workflows/digest.yml` (`workflow_dispatch` без встроенного `schedule`; запуск по Пн 12:00 `Europe/Moscow` через `cron-job.org` `#8982208`, `permissions: contents: write` для автокоммита `state.json`).
+- **Purpose:** Weekly digest of SillyTavern, local image gen (Stability Matrix, reForge, Illustrious XL/LoRA), and local LLM updates summarized via Gemini REST API.
+- **Stack:** Python 3.12 (`requests`, `python-dotenv` only; no browser or heavy SDKs).
+- **Entrypoint:** `main.py` — collect GitHub/Reddit/RSS -> filter via `state.json` -> Gemini request (retries 5/15/30s) -> `reports/YYYY-MM-DD.md` -> Telegram (or error alert) -> update `state.json`.
+- **Config & Model:** `config.json` (GitHub, subreddits, `rss_feeds`, `max_rss_items: 10`), `.env` (`GEMINI_API_KEY`, `GEMINI_MODEL`, `TG_BOT_TOKEN`, `TG_CHAT_ID`), `state.json` (max `200` IDs/source); default `gemini-4-hydrogen` at `generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent`.
+- **Sources:** GitHub `SillyTavern/SillyTavern`, `LykosAI/StabilityMatrix` (`/releases/latest`), `reForge Commits` (`commits/main.atom` in `rss_feeds`); Reddit `r/SillyTavernAI` (top 15/wk), `r/LocalLLaMA` (top 10/wk) via Arctic Shift API (`provider: arctic_shift`).
+- **Parsing Rules:** Descriptive `User-Agent`, `2`s delay + `422` retries on Arctic Shift, `1500`-char post limit, top `3` top-level comments; prioritize SillyTavern breaking changes in `stable-diffusion` (Image Generation), `QuickReplies`, and `STscript`.
+- **Output & CI:** Split Telegram msgs by paragraph <= `4096` chars (plain-text fallback); `reports/*.md` gitignored; `.github/workflows/digest.yml` (`workflow_dispatch` only, `permissions: contents: write` for `state.json` auto-commit, triggered Mon 12:00 `Europe/Moscow` via `cron-job.org` `#8982208`).
 
 ## Recent Changes
-- 2026-12-01: reForge переведён на Atom (`commits/main.atom` с объединением значимых коммитов в промпте), Reddit переведён на Arctic Shift API с ретраями `422` (публичные `.rss` Reddit возвращают 404 после закрытия 2026-11-13).
-- 2026-12-01: опубликован `Shaipalah/ai-digest` (Secrets: `GEMINI_API_KEY`, `TG_BOT_TOKEN` для `@shaipalah_ai_digest_bot`, `TG_CHAT_ID`), удалён встроенный `schedule` из `digest.yml`, подключён внешний запуск в `cron-job.org` (`#8982208`, Пн 12:00 MSK) и подтверждён успешный прогон.
-- 2026-12-01: добавлены дедупликация через `state.json` (до 200 записей на источник, автокоммит в CI), ретраи 5/15/30 с + алерт об ошибках в Telegram, а также парсер RSS/Atom (`xml.etree.ElementTree`, `rss_feeds` и `max_rss_items` в `config.json`).
+- 2026-12-01: Switched reForge to Atom (`commits/main.atom`, grouping key commits in prompt) and Reddit to Arctic Shift API with `422` retries (public `.rss` feeds return 404 since 2026-11-13).
+- 2026-12-01: Published `Shaipalah/ai-digest` (Secrets: `GEMINI_API_KEY`, `TG_BOT_TOKEN` for `@shaipalah_ai_digest_bot`, `TG_CHAT_ID`), removed built-in `schedule` from `digest.yml`, configured `cron-job.org` `#8982208` (Mon 12:00 MSK), verified run.
+- 2026-12-01: Added `state.json` deduplication (max 200/source, CI auto-commit), 5/15/30s retries + Telegram error alerts, and RSS/Atom parser (`xml.etree.ElementTree`, `rss_feeds`, `max_rss_items`).
