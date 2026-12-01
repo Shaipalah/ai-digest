@@ -7,6 +7,49 @@
       "v2.17.0"
     ]
   },
-  "reddit": {},
-  "rss": {}
+  "reddit": {
+    "SillyTavernAI": [
+      "1y72j5j",
+      "1y69z25",
+      "1y9i1z6",
+      "1y5ypqv",
+      "1y8h06t",
+      "1y7wcgj",
+      "1y49da0",
+      "1y5pxzf",
+      "1y8o3jc",
+      "1y7fb5g",
+      "1y4w8wd",
+      "1y6xtce",
+      "1y8jctt",
+      "1y7pnrk",
+      "1y6m6t4"
+    ],
+    "LocalLLaMA": [
+      "1y7k1gb",
+      "1y9gv9p",
+      "1y9gsrf",
+      "1y7fupb",
+      "1y7kwv7",
+      "1y82vb1",
+      "1y8t2wh",
+      "1y8bk3b",
+      "1y7aaod",
+      "1y8ifrq"
+    ]
+  },
+  "rss": {
+    "https://github.com/Panchovix/stable-diffusion-webui-reForge/commits/main.atom": [
+      "tag:github.com,2008:Grit::Commit/29ff9ec44d7bef5b88be782e4890b503eb9ac51e",
+      "tag:github.com,2008:Grit::Commit/0a544e665d55fe97e6abcb9b846d6ba1eebf9542",
+      "tag:github.com,2008:Grit::Commit/22bd891c16070bc75633f658f93e9563ce48bf68",
+      "tag:github.com,2008:Grit::Commit/54b14548fc57bcdd00379b9ce9b410934df0e8e2",
+      "tag:github.com,2008:Grit::Commit/5e99ff77ab30f87ccaeb21654b0c228f41b6ffb3",
+      "tag:github.com,2008:Grit::Commit/69c1bbc6d2473e3fb0e6917ba3b2529974420817",
+      "tag:github.com,2008:Grit::Commit/717ac437ca6e634ca69f7c1c068bb554e806971e",
+      "tag:github.com,2008:Grit::Commit/9cef9d055de34e5d7f40b1ffb97cf772b686be40",
+      "tag:github.com,2008:Grit::Commit/33b61c6c115cf131592f9a81587ac2fead7fdbc1",
+      "tag:github.com,2008:Grit::Commit/739b2e1d9ab63160eaff9c8f73172c8da68424e1"
+    ]
+  }
 }
