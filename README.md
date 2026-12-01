@@ -79,5 +79,5 @@
    - `GEMINI_MODEL` (опционально; если не указан, используется `gemini-4-hydrogen`)
    - `TG_BOT_TOKEN` (опционально, для отправки в Telegram)
    - `TG_CHAT_ID` (опционально, для отправки в Telegram)
-3. Workflow `.github/workflows/digest.yml` запускается автоматически каждый понедельник в **09:00 UTC** (`12:00 MSK`).
+3. Workflow `.github/workflows/digest.yml` запускается по `workflow_dispatch` (по расписанию каждый понедельник в **12:00 MSK** через внешний триггер `cron-job.org` без встроенного `schedule`).
 4. Для ручного запуска перейдите во вкладку **Actions → Weekly AI Digest → Run workflow**. Готовый отчёт дополнительно сохраняется в артефактах запуска (`ai-digest-report`) на 30 дней.
